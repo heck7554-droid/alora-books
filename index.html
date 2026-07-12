@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Alora Aesthetics</title>
+<meta name="description" content="Alora Aesthetics — books, payroll, taxes & time clock">
+<meta name="theme-color" content="#695745">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Alora">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&family=Pontano+Sans:wght@300..700&display=swap" rel="stylesheet">
+<style>
+  /* Alora Aesthetics brand: taupe #695745 · mocha #ac9a8b · charcoal #353535 · cream #fafaf4 */
+  :root {
+    --taupe: #695745; --taupe-dark: #52422f; --mocha: #ac9a8b; --mocha-soft: #e6ddd4;
+    --cream: #fafaf4; --ink: #353535; --dim: #919191; --line: #e3dcd2;
+    --ok: #4e7a4e; --warn: #b5762a; --bad: #a53f3f; --card: #ffffff;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Pontano Sans', -apple-system, sans-serif;
+    background: var(--cream); color: var(--ink);
+    -webkit-font-smoothing: antialiased; overscroll-behavior-y: none;
+  }
+  h1, h2, h3, .brand, button, .tabbar { font-family: 'Jost', -apple-system, sans-serif; }
+  h2 { font-weight: 500; font-size: 20px; letter-spacing: .04em; margin: 18px 0 10px; }
+  h3 { font-weight: 500; font-size: 15px; letter-spacing: .03em; color: var(--taupe); margin: 14px 0 6px; text-transform: uppercase; }
+
+  /* ---------- sign in ---------- */
+  #signin {
+    position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 14px; background: var(--cream); z-index: 50; padding: 24px;
+  }
+  #signin.show { display: flex; }
+  .brand { font-size: 30px; font-weight: 500; letter-spacing: .28em; color: var(--taupe); text-transform: uppercase; }
+  .brand small { display: block; text-align: center; font-size: 11px; letter-spacing: .42em; color: var(--mocha); margin-top: 4px; }
+  #signin input {
+    width: min(320px, 90vw); padding: 13px 16px; border: 1px solid var(--line); border-radius: 10px;
+    font-size: 16px; background: #fff; color: var(--ink); font-family: inherit;
+  }
+  #signin button { width: min(320px, 90vw); }
+  #signin-err { color: var(--bad); font-size: 14px; min-height: 18px; }
+
+  /* ---------- shell ---------- */
+  header {
+    position: sticky; top: 0; z-index: 20; background: var(--taupe); color: var(--cream);
+    padding: calc(env(safe-area-inset-top) + 10px) 16px 10px; display: flex; align-items: center; gap: 10px;
+  }
+  header .brand { font-size: 17px; color: var(--cream); letter-spacing: .22em; flex: 1; }
+  header button { background: none; border: 1px solid rgba(250,250,244,.35); color: var(--cream); border-radius: 8px; padding: 5px 10px; font-size: 12px; }
+  main { padding: 14px 14px calc(env(safe-area-inset-bottom) + 76px); max-width: 1060px; margin: 0 auto; }
+
+  .tabbar {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; display: flex;
+    background: #fff; border-top: 1px solid var(--line);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .tabbar button {
+    flex: 1; background: none; border: none; padding: 9px 2px 7px; font-size: 11px; letter-spacing: .02em;
+    color: var(--dim); display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+  }
+  .tabbar button .ico { font-size: 19px; line-height: 1; }
+  .tabbar button.on { color: var(--taupe); font-weight: 600; }
+
+  /* ---------- components ---------- */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (max-width: 640px) { .grid3 { grid-template-columns: 1fr 1fr; } }
+  button.primary, button.ghost, button.danger {
+    border-radius: 10px; padding: 11px 18px; font-size: 15px; font-weight: 500; cursor: pointer; letter-spacing: .03em;
+  }
+  button.primary { background: var(--taupe); color: var(--cream); border: none; }
+  button.primary:active { background: var(--taupe-dark); }
+  button.ghost { background: none; border: 1px solid var(--mocha); color: var(--taupe); }
+  button.danger { background: none; border: 1px solid var(--bad); color: var(--bad); }
+  button.small { padding: 6px 12px; font-size: 13px; }
+  button:disabled { opacity: .5; }
+  input, select, textarea {
+    padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; font-size: 15px;
+    background: #fff; color: var(--ink); font-family: inherit; max-width: 100%;
+  }
+  label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--mocha); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px; border-bottom: 1px solid #f0ece4; vertical-align: top; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll-x { overflow-x: auto; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+  .stat .v { font-family: 'Jost'; font-size: 22px; font-weight: 500; color: var(--taupe); font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .07em; }
+  .chip { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; letter-spacing: .03em; }
+  .chip.ok { background: #e4eee4; color: var(--ok); }
+  .chip.warn { background: #f6e8d4; color: var(--warn); }
+  .chip.bad { background: #f3dede; color: var(--bad); }
+  .chip.dim { background: var(--mocha-soft); color: var(--taupe); }
+  .banner { background: #f6e8d4; border: 1px solid #e8cfa4; color: var(--warn); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
+  .muted { color: var(--dim); font-size: 13px; }
+  .right { text-align: right; }
+  dialog { border: none; border-radius: 16px; padding: 18px; width: min(520px, 94vw); max-height: 88vh; overflow-y: auto; }
+  dialog::backdrop { background: rgba(53,53,53,.45); }
+
+  /* time clock */
+  .punchbtn {
+    width: 190px; height: 190px; border-radius: 50%; border: none; margin: 18px auto; display: block;
+    font-family: 'Jost'; font-size: 22px; font-weight: 500; letter-spacing: .08em; color: var(--cream); cursor: pointer;
+    background: radial-gradient(circle at 35% 30%, #7d6952, var(--taupe));
+    box-shadow: 0 10px 28px rgba(105,87,69,.35);
+  }
+  .punchbtn.out { background: radial-gradient(circle at 35% 30%, #c2b2a4, var(--mocha)); color: #fff; }
+  .punchbtn:disabled { filter: grayscale(.6); }
+</style>
+</head>
+<body>
+
+<div id="signin" class="show">
+  <div class="brand">Alora<small>Aesthetics</small></div>
+  <input id="si-email" type="email" placeholder="Email" autocomplete="username" autocapitalize="none">
+  <input id="si-pass" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="primary" id="si-go">Sign in</button>
+  <div id="signin-err"></div>
+</div>
+
+<header id="hdr" style="display:none">
+  <div class="brand">ALORA</div>
+  <span id="who" class="muted" style="color:rgba(250,250,244,.75);font-size:12px"></span>
+  <button id="signout">Sign out</button>
+</header>
+
+<main id="main" style="display:none"></main>
+
+<nav class="tabbar" id="tabbar" style="display:none"></nav>
+
+<script src="./config.js"></script>
+<script src="./tax.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
