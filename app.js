@@ -277,14 +277,15 @@ async function vDash() {
   const now = new Date();
   const mStart = iso(new Date(now.getFullYear(), now.getMonth(), 1));
   const yStart = `${now.getFullYear()}-01-01`;
+  const today = iso(now);
   const [txM, txY] = await Promise.all([
-    rest(`/alora_transactions?select=amount,account_id&txn_date=gte.${mStart}`),
-    rest(`/alora_transactions?select=amount,account_id&txn_date=gte.${yStart}`),
+    rest('/rpc/alora_ledger_stats', { method: 'POST', body: JSON.stringify({ p_from: mStart, p_to: today }) }),
+    rest('/rpc/alora_ledger_stats', { method: 'POST', body: JSON.stringify({ p_from: yStart, p_to: today }) }),
   ]);
   const accounts = await getAccounts();
   const sum = (rows, types) => rows.reduce((a, t) => {
     const acc = accounts.find((x) => x.id === t.account_id);
-    return types.includes(acc?.type) ? a + +t.amount : a;
+    return types.includes(acc?.type) ? a + +t.total : a;
   }, 0);
   const revM = sum(txM, ['income']), expM = -sum(txM, ['cogs', 'expense', 'payroll', 'tax']);
   const revY = sum(txY, ['income']), expY = -sum(txY, ['cogs', 'expense', 'payroll', 'tax']);
@@ -338,14 +339,17 @@ function periodRange(kind) {
 async function vMoney(pl = 'month') {
   const accounts = await getAccounts();
   const [from, to] = periodRange(pl);
-  const [tx, sales] = await Promise.all([
+  // tx list is display-only (recent 400); all sums come from SQL aggregates
+  // so totals stay right no matter how many rows the period holds
+  const [tx, ledger, [st]] = await Promise.all([
     rest(`/alora_transactions?select=*&txn_date=gte.${from}&txn_date=lte.${to}&order=txn_date.desc&limit=400`),
-    rest(`/alora_sales?select=*&sale_date=gte.${from}&sale_date=lte.${to}&order=sale_date.desc&limit=400`),
+    rest('/rpc/alora_ledger_stats', { method: 'POST', body: JSON.stringify({ p_from: from, p_to: to }) }),
+    rest('/rpc/alora_sales_stats', { method: 'POST', body: JSON.stringify({ p_from: from, p_to: to }) }),
   ]);
 
   // P&L by account
   const byAcc = {};
-  for (const t of tx) byAcc[t.account_id ?? 0] = (byAcc[t.account_id ?? 0] || 0) + +t.amount;
+  for (const t of ledger) byAcc[t.account_id ?? 0] = (byAcc[t.account_id ?? 0] || 0) + +t.total;
   const groups = [['income', 'Revenue'], ['cogs', 'Cost of goods'], ['expense', 'Operating expenses'], ['payroll', 'Payroll'], ['tax', 'Tax payments']];
   let plHTML = '', totals = {};
   for (const [type, label] of groups) {
@@ -358,11 +362,8 @@ async function vMoney(pl = 'month') {
   }
   const uncat = byAcc[0] || 0;
   const net = (totals.income || 0) + (totals.cogs || 0) + (totals.expense || 0) + (totals.payroll || 0) + (totals.tax || 0);
-  const svc = sales.reduce((s, x) => s + +x.service_amount, 0);
-  const prod = sales.reduce((s, x) => s + +x.product_amount, 0);
-  const tips = sales.reduce((s, x) => s + +x.tip_amount, 0);
-  const other = sales.reduce((s, x) => s + +(x.other_amount || 0), 0);
-  const taxCol = sales.reduce((s, x) => s + +x.tax_collected, 0);
+  const svc = +st.services, prod = +st.products, tips = +st.tips;
+  const other = +st.other, taxCol = +st.tax, lineCount = +st.lines;
 
   $('main').innerHTML = `
     <h2>Profit &amp; loss</h2>
@@ -384,7 +385,7 @@ async function vMoney(pl = 'month') {
       <div class="stat"><div class="v">${fmt$(tips)}</div><div class="l">Tips</div></div>
       <div class="stat"><div class="v">${fmt$(other)}</div><div class="l">Fees / gift cards / other</div></div>
       <div class="stat"><div class="v">${fmt$(taxCol)}</div><div class="l">Sales tax collected</div></div>
-      <div class="stat"><div class="v">${sales.length}</div><div class="l">Sale lines</div></div>
+      <div class="stat"><div class="v">${lineCount}</div><div class="l">Sale lines</div></div>
     </div>
     <div class="row" style="margin-bottom:10px">
       <button class="ghost small" id="add-sale">+ Sale line</button>
@@ -492,18 +493,18 @@ async function createRun(pStart, pEnd, payDate) {
   const [run] = await rest('/alora_payroll_runs', { method: 'POST', body: JSON.stringify({
     period_start: pStart, period_end: pEnd, pay_date: payDate, created_by: state.email }) });
   // build stubs from time clock + sales for each active staff member
-  const [entries, sales, priorStubs] = await Promise.all([
+  const [entries, comp, priorStubs] = await Promise.all([
     rest(`/alora_time_entries?select=*&clock_in=gte.${pStart}T00:00:00&clock_in=lte.${pEnd}T23:59:59`),
-    rest(`/alora_sales?select=staff_id,service_amount,tip_amount&sale_date=gte.${pStart}&sale_date=lte.${pEnd}`),
+    rest('/rpc/alora_staff_comp', { method: 'POST', body: JSON.stringify({ p_from: pStart, p_to: pEnd }) }),
     rest(`/alora_pay_stubs?select=staff_id,gross,alora_payroll_runs!inner(pay_date)&alora_payroll_runs.pay_date=gte.${payDate.slice(0, 4)}-01-01&alora_payroll_runs.pay_date=lt.${payDate}`),
   ]);
   const stubs = [];
   for (const s of state.staff.filter((x) => x.active)) {
     const mine = entries.filter((t) => t.staff_id === s.id);
     const { hours, otHours } = T.splitOvertime(mine);
-    const mySales = sales.filter((x) => x.staff_id === s.id);
-    const commission = Math.round(mySales.reduce((a, x) => a + x.service_amount * s.commission_rate, 0) * 100) / 100;
-    const tips = Math.round(mySales.reduce((a, x) => a + +x.tip_amount, 0) * 100) / 100;
+    const myComp = comp.find((x) => x.staff_id === s.id);
+    const commission = Math.round((myComp?.services ?? 0) * s.commission_rate * 100) / 100;
+    const tips = Math.round((+(myComp?.tips ?? 0)) * 100) / 100;
     const ytdGross = priorStubs.filter((x) => x.staff_id === s.id).reduce((a, x) => a + +x.gross, 0);
     if (!hours && !otHours && !commission && !tips) continue;
     const cfg = { ...state.taxcfg, tips_fed_wh: state.settings.tips_fed_wh };
@@ -688,7 +689,7 @@ function deadlinePeriodRange(d) {
   return null;
 }
 
-async function estimateDeadline(d, stubs, sales) {
+async function estimateDeadline(d, stubs) {
   const range = deadlinePeriodRange(d);
   if (!range) return null;
   const inRange = (x, f) => x[f] >= range[0] && x[f] <= range[1];
@@ -701,7 +702,9 @@ async function estimateDeadline(d, stubs, sales) {
     case 'UI-3': return sum('suta');
     case '940': return sum('futa');
     case 'Withholding': return d.jurisdiction === 'bgky' ? sum('bg_wh') : sum('wcps_wh');
-    case 'Sales & Use': return sales.filter((x) => inRange(x, 'sale_date')).reduce((a, x) => a + +x.tax_collected, 0);
+    case 'Sales & Use': // aggregate in SQL — the sales table outgrew client paging
+      return +(await rest('/rpc/alora_sales_tax_range',
+        { method: 'POST', body: JSON.stringify({ p_from: range[0], p_to: range[1] }) }));
     default: return null;
   }
 }
@@ -709,19 +712,18 @@ async function estimateDeadline(d, stubs, sales) {
 async function vTaxes() {
   const today = iso(new Date());
   const yStart = `${new Date().getFullYear()}-01-01`;
-  const [deadlines, payments, stubs, sales] = await Promise.all([
+  const [deadlines, payments, stubs] = await Promise.all([
     rest(`/alora_tax_deadlines?select=*&due_date=gte.${iso(new Date(Date.now() - 45 * 86400000))}&order=due_date&limit=60`),
     rest(`/alora_tax_payments?select=*&order=paid_date.desc&limit=200`),
     rest('/alora_pay_stubs?select=fed_wh,ss_ee,ss_er,medicare_ee,medicare_er,ky_wh,bg_wh,wcps_wh,suta,futa,alora_payroll_runs!inner(pay_date,status)&alora_payroll_runs.status=eq.finalized')
       .then((rows) => rows.map((r) => ({ ...r, pay_date: r.alora_payroll_runs.pay_date }))),
-    rest(`/alora_sales?select=sale_date,tax_collected&sale_date=gte.${yStart}`),
   ]);
 
   const JUR = { federal: 'Federal', kentucky: 'Kentucky', bgky: 'City of Bowling Green', wcps: 'Warren Co. Schools' };
   const upcoming = deadlines.filter((d) => d.status === 'upcoming');
   const rows = [];
   for (const d of upcoming) {
-    const est = await estimateDeadline(d, stubs, sales);
+    const est = await estimateDeadline(d, stubs);
     const days = Math.ceil((new Date(d.due_date) - new Date(today)) / 86400000);
     rows.push({ d, est, days });
   }
