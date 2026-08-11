@@ -852,6 +852,17 @@ async function vMore() {
         <input type="file" id="imp-blvd" accept=".csv" style="margin-top:8px">
       </div>
     </div>
+    <div class="card" style="margin-top:10px">
+      <h3>Boulevard — hours auto-sync</h3>
+      <p class="muted">Pulls the staff time clock straight from Boulevard's recurring report export.
+      Each sync replaces the covered days, so fix shifts in Boulevard and just re-sync.</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
+        <button class="primary small" id="bh-sync">Sync hours now</button>
+        <button class="ghost small" id="bh-seturl">Set export URL</button>
+        <button class="ghost small" id="bh-setup">One-time API setup</button>
+      </div>
+      <div class="muted" id="bh-msg" style="margin-top:6px;min-height:18px"></div>
+    </div>
     <div id="imp-out"></div>
 
     <h2>Staff</h2>
@@ -891,6 +902,56 @@ async function vMore() {
 
   $('imp-bank').onchange = () => importBank($('imp-bank').files[0]);
   $('imp-blvd').onchange = () => importBoulevard($('imp-blvd').files[0]);
+
+  const blvdSync = async (payload) => {
+    try {
+      const res = await fetch(`${CFG.SUPABASE_URL}/functions/v1/alora-blvd-sync`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access}`, apikey: CFG.ANON_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      return out;
+    } catch (e) { toast(e.message); return null; }
+  };
+  $('bh-sync').onclick = async () => {
+    $('bh-msg').textContent = 'Syncing…';
+    const out = await blvdSync({ action: 'sync_hours' });
+    $('bh-msg').textContent = out
+      ? `✓ ${out.inserted} shifts synced, ${out.replaced} replaced` +
+        (out.unmatched.length ? ` — no staff match for: ${out.unmatched.join(', ')} (add them under Staff, then re-sync)` : '')
+      : '';
+  };
+  $('bh-seturl').onclick = () => dialog('Boulevard export URL', `
+    <p class="muted">Paste the signed fileUrl of the recurring report export — it always serves the latest CSV.</p>
+    <label class="f">Signed URL<input id="bh-url" placeholder="https://dashboard.boulevard.io/api/2020-01/report_exports/…"></label>`,
+    [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async () => {
+      const out = await blvdSync({ action: 'set_hours_url', url: $('bh-url').value.trim() });
+      if (out) { toast('Export URL saved — tap "Sync hours now"'); return true; }
+      return false;
+    } }]);
+  $('bh-setup').onclick = () => dialog('Boulevard API setup (one time)', `
+    <p class="muted">Requires Boulevard <b>Enterprise API access</b> (ask Boulevard support to enable it).
+    First build a time-clock report in Boulevard's dashboard (staff name + clock in/out columns),
+    then copy the report's ID from your browser's URL bar while viewing it.</p>
+    <div class="grid2">
+      <label class="f">API key<input id="ba-key" autocomplete="off"></label>
+      <label class="f">API secret<input id="ba-sec" autocomplete="off"></label>
+      <label class="f">Business ID<input id="ba-biz"></label>
+      <label class="f">Report ID<input id="ba-rep"></label>
+      <label class="f">Report's date column name<input id="ba-attr" value="Date"></label>
+    </div>
+    <p class="muted">Creates a daily export covering the trailing 14 days and saves its signed URL — after this, it's just "Sync hours now".</p>`,
+    [{ label: 'Cancel' }, { label: 'Create daily export', cls: 'primary', onClick: async () => {
+      const out = await blvdSync({ action: 'create_hours_export',
+        api_key: $('ba-key').value.trim(), secret_key: $('ba-sec').value.trim(),
+        business_id: $('ba-biz').value.trim(), report_id: $('ba-rep').value.trim(),
+        date_attribute: $('ba-attr').value.trim() || 'Date' });
+      if (out) { toast(`Daily export created for "${out.report_name}" — tap "Sync hours now"`); return true; }
+      return false;
+    } }]);
+
   $('staff-add').onclick = () => editStaff(null);
   for (const b of document.querySelectorAll('[data-edit-staff]')) b.onclick = () => editStaff(state.staff.find((s) => s.id === b.dataset.editStaff));
   $('set-loc').onclick = async () => {
