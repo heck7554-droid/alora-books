@@ -1003,13 +1003,22 @@ async function importBoulevard(file) {
   const rows = parseCSV(await file.text());
   const head = rows[0];
   const saved = JSON.parse(localStorage.getItem('alora_blvd_map') || 'null');
-  const fields = [['date', 'Sale date *'], ['staff', 'Staff / provider'], ['client', 'Client'], ['service', 'Service name'],
-    ['svc_amt', 'Service amount'], ['prod_amt', 'Product amount'], ['tip', 'Tip amount'], ['tax', 'Sales tax collected']];
+  const fields = [['date', 'Sale date *'], ['saleid', 'Sale ID'], ['staff', 'Staff / provider'], ['client', 'Client'],
+    ['service', 'Service name'], ['svc_amt', 'Service amount'], ['prod_amt', 'Product amount'],
+    ['tip', 'Tip amount'], ['tax', 'Sales tax collected']];
+  // exact header match wins over contains-match so e.g. "sales tax" beats
+  // "product sales tax" and "service name" beats "location name"
   const guess = (key) => {
-    const hints = { date: ['date'], staff: ['staff', 'provider', 'employee'], client: ['client', 'customer'],
-      service: ['service', 'item', 'name'], svc_amt: ['service amount', 'service total', 'net service', 'subtotal'],
-      prod_amt: ['product'], tip: ['tip', 'gratuity'], tax: ['tax'] }[key];
-    return head.findIndex((h) => hints.some((n) => h.toLowerCase().includes(n)));
+    const hints = { date: ['sale date', 'date'], saleid: ['sale id', 'order id', 'invoice'],
+      staff: ['staff', 'provider', 'employee'], client: ['client', 'customer'],
+      service: ['service name', 'service description', 'item name', 'service'],
+      svc_amt: ['gross service sales', 'net service sales', 'service sales', 'services sales', 'service amount', 'service total', 'subtotal'],
+      prod_amt: ['gross retail product sales', 'retail product sales', 'product sales', 'products sales', 'product amount'],
+      tip: ['tip sales', 'tip', 'gratuity'], tax: ['sales tax', 'tax'] }[key];
+    const lower = head.map((h) => h.toLowerCase().trim());
+    for (const n of hints) { const i = lower.indexOf(n); if (i >= 0) return i; }
+    for (const n of hints) { const i = lower.findIndex((h) => h.includes(n)); if (i >= 0) return i; }
+    return -1;
   };
   dialog('Map Boulevard columns', `
     <p class="muted">Found ${rows.length - 1} rows. Match each field to a column from your export:</p>
@@ -1027,18 +1036,29 @@ async function importBoulevard(file) {
       const get = (r, k) => map[k] >= 0 ? r[map[k]] : '';
       const num = (r, k) => parseFloat(String(get(r, k)).replace(/[$,]/g, '')) || 0;
       let added = 0, n = 0;
+      const seenKeys = new Map(); // occurrence counter: identical lines within a sale stay distinct
       for (const r of rows.slice(1)) {
         const sale_date = normDate(get(r, 'date'));
         if (!sale_date) continue;
         n++;
         const staffName2 = String(get(r, 'staff')).trim().toLowerCase();
         const staff = state.staff.find((s) => s.name.toLowerCase() === staffName2 || staffName2.includes(s.name.toLowerCase().split(' ')[0]));
+        // With a Sale ID the dedup key survives column reorders/renames in
+        // future exports; without one, fall back to hashing the whole row.
+        const saleId = String(get(r, 'saleid')).trim();
+        let key = saleId
+          ? `blvd|${saleId}|${get(r, 'service')}|${num(r, 'svc_amt')}|${num(r, 'prod_amt')}|${num(r, 'tip')}|${num(r, 'tax')}`
+          : `blvd|${sale_date}|${r.join('|')}`;
+        const dup = (seenKeys.get(key) || 0) + 1;
+        seenKeys.set(key, dup);
+        if (dup > 1) key += `#${dup}`;
         const body = {
           sale_date, staff_id: staff?.id ?? null, client_ref: get(r, 'client'), service: get(r, 'service'),
           service_amount: num(r, 'svc_amt'), product_amount: num(r, 'prod_amt'),
           tip_amount: num(r, 'tip'), tax_collected: num(r, 'tax'),
           taxable: num(r, 'tax') > 0, source: 'boulevard',
-          import_hash: await sha256(`blvd|${r.join('|')}`),
+          external_id: saleId || null,
+          import_hash: await sha256(key),
         };
         try {
           await rest('/alora_sales', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(body) });
