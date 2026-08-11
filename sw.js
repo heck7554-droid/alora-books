@@ -1,7 +1,7 @@
 /* Alora Books service worker: offline shell + notifications. */
 'use strict';
 
-const CACHE = 'alora-v4'; // bump on every deploy
+const CACHE = 'alora-v5'; // bump on every deploy
 const SHELL = ['./', './index.html', './app.js', './tax.js', './config.js', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

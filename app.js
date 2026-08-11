@@ -938,7 +938,15 @@ function editStaff(s) {
       <label class="f">Works in Bowling Green city (2%)<select id="st-bg"><option value="true" ${v('works_in_bg', true) ? 'selected' : ''}>Yes</option><option value="false" ${v('works_in_bg', true) ? '' : 'selected'}>No</option></select></label>
       <label class="f">Warren Co. resident (0.5% WCPS)<select id="st-wc"><option value="true" ${v('warren_resident', true) ? 'selected' : ''}>Yes</option><option value="false" ${v('warren_resident', true) ? '' : 'selected'}>No</option></select></label>
     </div>
-    ${s ? '' : '<div class="muted" style="margin-top:8px">To let them clock in on their phone, create a login with this same email in Supabase → Authentication → Add user, and share the password with them.</div>'}`,
+    <h3>Phone login (for clock in/out)</h3>
+    <div class="grid2">
+      <label class="f">Starter password (8+ characters)<input id="st-pass" type="text" autocomplete="off" placeholder="e.g. Alora2026!"></label>
+      <div class="row" style="align-items:flex-end;gap:6px;padding-bottom:4px">
+        <button class="primary small" id="st-mklogin" type="button">Create login</button>
+        <button class="ghost small" id="st-repass" type="button">Reset password</button>
+      </div>
+    </div>
+    <div class="muted" id="st-login-msg">Uses the Email field above. Create it once, share the password, and they sign in at the app link — the clock in/out button is on their Home screen.</div>`,
     [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async () => {
       if (!$('st-name').value.trim()) return false;
       const body = {
@@ -955,6 +963,27 @@ function editStaff(s) {
       state.staff = await rest('/alora_staff?select=*&order=name');
       vMore();
     } }]);
+  const loginCall = async (action) => {
+    const email = $('st-email').value.trim().toLowerCase();
+    const pass = $('st-pass').value;
+    if (!email) { $('st-login-msg').textContent = '⚠ Fill in the Email field first.'; return; }
+    if (pass.length < 8) { $('st-login-msg').textContent = '⚠ Password must be at least 8 characters.'; return; }
+    $('st-login-msg').textContent = 'Working…';
+    try {
+      const res = await fetch(`${CFG.SUPABASE_URL}/functions/v1/alora-admin`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access}`, apikey: CFG.ANON_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, staff_id: s?.id, email, password: pass }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+      $('st-login-msg').textContent = action === 'create_login'
+        ? `✓ Login created for ${email} — share the password with them, then Save.`
+        : `✓ Password reset for ${email}.`;
+    } catch (e) { $('st-login-msg').textContent = `⚠ ${e.message}`; }
+  };
+  $('st-mklogin').onclick = () => loginCall('create_login');
+  $('st-repass').onclick = () => loginCall('reset_password');
 }
 
 // ----------------------------------------------------------------
