@@ -361,6 +361,7 @@ async function vMoney(pl = 'month') {
   const svc = sales.reduce((s, x) => s + +x.service_amount, 0);
   const prod = sales.reduce((s, x) => s + +x.product_amount, 0);
   const tips = sales.reduce((s, x) => s + +x.tip_amount, 0);
+  const other = sales.reduce((s, x) => s + +(x.other_amount || 0), 0);
   const taxCol = sales.reduce((s, x) => s + +x.tax_collected, 0);
 
   $('main').innerHTML = `
@@ -381,6 +382,7 @@ async function vMoney(pl = 'month') {
       <div class="stat"><div class="v">${fmt$(svc)}</div><div class="l">Services</div></div>
       <div class="stat"><div class="v">${fmt$(prod)}</div><div class="l">Products</div></div>
       <div class="stat"><div class="v">${fmt$(tips)}</div><div class="l">Tips</div></div>
+      <div class="stat"><div class="v">${fmt$(other)}</div><div class="l">Fees / gift cards / other</div></div>
       <div class="stat"><div class="v">${fmt$(taxCol)}</div><div class="l">Sales tax collected</div></div>
       <div class="stat"><div class="v">${sales.length}</div><div class="l">Sale lines</div></div>
     </div>
@@ -1004,7 +1006,9 @@ async function importBoulevard(file) {
   const head = rows[0];
   const saved = JSON.parse(localStorage.getItem('alora_blvd_map') || 'null');
   const fields = [['date', 'Sale date *'], ['saleid', 'Sale ID'], ['staff', 'Staff / provider'], ['client', 'Client'],
-    ['service', 'Service name'], ['svc_amt', 'Service amount'], ['prod_amt', 'Product amount'],
+    ['service', 'Service name'], ['prodname', 'Product name'],
+    ['type', 'Sale type (row-typed exports)'], ['amount', 'Amount (with Sale type)'],
+    ['svc_amt', 'Service amount (column-split exports)'], ['prod_amt', 'Product amount'],
     ['tip', 'Tip amount'], ['tax', 'Sales tax collected']];
   // exact header match wins over contains-match so e.g. "sales tax" beats
   // "product sales tax" and "service name" beats "location name"
@@ -1012,10 +1016,12 @@ async function importBoulevard(file) {
     const hints = { date: ['sale date', 'date'], saleid: ['sale id', 'order id', 'invoice'],
       staff: ['staff', 'provider', 'employee'], client: ['client', 'customer'],
       service: ['service name', 'service description', 'item name', 'service'],
+      prodname: ['product name'], type: ['sale type', 'line type', 'item type'],
+      amount: ['net sales', 'net amount', 'amount', 'total'],
       svc_amt: ['gross service sales', 'net service sales', 'service sales', 'services sales', 'service amount', 'service total', 'subtotal'],
       prod_amt: ['gross retail product sales', 'retail product sales', 'product sales', 'products sales', 'product amount'],
-      tip: ['tip sales', 'tip', 'gratuity'], tax: ['sales tax', 'tax'] }[key];
-    const lower = head.map((h) => h.toLowerCase().trim());
+      tip: ['tip sales', 'tip amount', 'gratuity amount'], tax: ['sales tax', 'tax'] }[key];
+    const lower = head.map((h) => h.toLowerCase().trim().replace(/^﻿/, ''));
     for (const n of hints) { const i = lower.indexOf(n); if (i >= 0) return i; }
     for (const n of hints) { const i = lower.findIndex((h) => h.includes(n)); if (i >= 0) return i; }
     return -1;
@@ -1043,19 +1049,35 @@ async function importBoulevard(file) {
         n++;
         const staffName2 = String(get(r, 'staff')).trim().toLowerCase();
         const staff = state.staff.find((s) => s.name.toLowerCase() === staffName2 || staffName2.includes(s.name.toLowerCase().split(' ')[0]));
+        // Two Boulevard export shapes:
+        //  A. row-typed (Sale Type column: service / product / gratuity / fee /
+        //     gift_card…) with one amount column — bucket the amount by type;
+        //  B. column-split (separate service/product/tip amount columns).
+        const saleType = map.type >= 0 ? String(get(r, 'type')).trim().toLowerCase() : '';
+        let svc = 0, prod = 0, tip = 0, other = 0;
+        if (map.type >= 0 && map.amount >= 0) {
+          const amt = num(r, 'amount');
+          if (/service|treatment/.test(saleType)) svc = amt;
+          else if (/product|retail/.test(saleType)) prod = amt;
+          else if (/grat|tip/.test(saleType)) tip = amt;
+          else other = amt;   // fee, gift_card, account_balance, adjustments…
+        } else {
+          svc = num(r, 'svc_amt'); prod = num(r, 'prod_amt'); tip = num(r, 'tip');
+        }
+        const desc = String(get(r, 'service') || get(r, 'prodname') || saleType || '').trim();
         // With a Sale ID the dedup key survives column reorders/renames in
         // future exports; without one, fall back to hashing the whole row.
         const saleId = String(get(r, 'saleid')).trim();
         let key = saleId
-          ? `blvd|${saleId}|${get(r, 'service')}|${num(r, 'svc_amt')}|${num(r, 'prod_amt')}|${num(r, 'tip')}|${num(r, 'tax')}`
+          ? `blvd|${saleId}|${desc}|${svc}|${prod}|${tip}|${other}|${num(r, 'tax')}`
           : `blvd|${sale_date}|${r.join('|')}`;
         const dup = (seenKeys.get(key) || 0) + 1;
         seenKeys.set(key, dup);
         if (dup > 1) key += `#${dup}`;
         const body = {
-          sale_date, staff_id: staff?.id ?? null, client_ref: get(r, 'client'), service: get(r, 'service'),
-          service_amount: num(r, 'svc_amt'), product_amount: num(r, 'prod_amt'),
-          tip_amount: num(r, 'tip'), tax_collected: num(r, 'tax'),
+          sale_date, staff_id: staff?.id ?? null, client_ref: get(r, 'client'), service: desc,
+          service_amount: svc, product_amount: prod,
+          tip_amount: tip, other_amount: other, tax_collected: num(r, 'tax'),
           taxable: num(r, 'tax') > 0, source: 'boulevard',
           external_id: saleId || null,
           import_hash: await sha256(key),
