@@ -307,11 +307,11 @@ async function vDash() {
       <div class="stat"><div class="v">${fmt$(expY)}</div><div class="l">Expenses YTD</div></div>
       <div class="stat"><div class="v">${fmt$(revY - expY)}</div><div class="l">Net YTD</div></div>
     </div>
-    ${state.myStaff ? '<h2>Time clock</h2><div class="card" id="punch-card"></div>' : ''}
+    ${state.myStaff && state.settings?.hours_source !== 'blvd' ? '<h2>Time clock</h2><div class="card" id="punch-card"></div>' : ''}
     <div class="muted" style="margin-top:14px">Numbers come from the categorized ledger (Money tab). Import bank &
     Boulevard activity under More → Imports to keep them current.</div>`;
   if ($('go-taxes')) $('go-taxes').onclick = (e) => { e.preventDefault(); setTab('taxes'); };
-  if (state.myStaff) renderPunchCard($('punch-card'));
+  if ($('punch-card')) renderPunchCard($('punch-card'));
 }
 
 // ----------------------------------------------------------------
@@ -887,6 +887,10 @@ async function vMore() {
         <label class="f">Frequency<select id="set-freq">
           ${['weekly', 'biweekly', 'semimonthly', 'monthly'].map((f) => `<option ${f === st.frequency ? 'selected' : ''}>${f}</option>`).join('')}
         </select></label>
+        <label class="f">Hours tracking source<select id="set-hours-src">
+          <option value="app" ${st.hours_source !== 'blvd' ? 'selected' : ''}>App clock in/out (punch button)</option>
+          <option value="blvd" ${st.hours_source === 'blvd' ? 'selected' : ''}>Boulevard time clock (sync)</option>
+        </select></label>
         <label class="f">Pay date lag (days after period end)<input type="number" id="set-lag" value="${st.pay_lag_days}"></label>
         <label class="f">Withhold federal income tax on tips?<select id="set-tips">
           <option value="false" ${!st.tips_fed_wh ? 'selected' : ''}>No (2025 tip-deduction law)</option>
@@ -965,6 +969,7 @@ async function vMore() {
     const body = {
       anchor_date: $('set-anchor').value, frequency: $('set-freq').value,
       pay_lag_days: +$('set-lag').value, tips_fed_wh: $('set-tips').value === 'true',
+      hours_source: $('set-hours-src').value,
       geofence_m: +$('set-fence').value, ...(state._loc || {}),
     };
     [state.settings] = await rest('/alora_payroll_settings?id=eq.true', { method: 'PATCH', body: JSON.stringify(body) });
