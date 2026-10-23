@@ -224,6 +224,30 @@ async function enter() {
   buildTabs();
   setTab(state.isAdmin ? 'dash' : 'clock');
   if (state.isAdmin) checkDeadlineAlerts();
+  if (state.isAdmin) autoSyncBoulevard();
+}
+
+// Once a day, on first admin open: pull the latest Boulevard exports so the
+// numbers stay current without anyone remembering to. Silent unless something
+// actually landed; a missing export URL just means it's not set up yet.
+async function autoSyncBoulevard() {
+  const today = iso(new Date());
+  if (localStorage.getItem('alora_autosync') === today) return;
+  localStorage.setItem('alora_autosync', today);
+  for (const action of ['sync_sales', 'sync_hours']) {
+    try {
+      const res = await fetch(`${CFG.SUPABASE_URL}/functions/v1/alora-blvd-sync`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access}`, apikey: CFG.ANON_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (res.ok && (out.new_rows > 0 || out.inserted > 0)) {
+        toast(action === 'sync_sales' ? `Boulevard: ${out.new_rows} new sale lines synced` : `Boulevard: ${out.inserted} shifts synced`);
+        if (state.tab === 'dash') vDash();
+      }
+    } catch { /* offline or not configured — try again tomorrow */ }
+  }
 }
 
 const TABS_ADMIN = [
@@ -853,12 +877,14 @@ async function vMore() {
       </div>
     </div>
     <div class="card" style="margin-top:10px">
-      <h3>Boulevard — hours auto-sync</h3>
-      <p class="muted">Pulls the staff time clock straight from Boulevard's recurring report export.
-      Each sync replaces the covered days, so fix shifts in Boulevard and just re-sync.</p>
+      <h3>Boulevard — auto-sync</h3>
+      <p class="muted">Pulls sales and the staff time clock straight from Boulevard's recurring report
+      exports. Runs by itself once a day when you open the app; the buttons force it now.
+      Sales dedupe by Sale ID; hours replace the covered days, so fix shifts in Boulevard and re-sync.</p>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
+        <button class="primary small" id="bs-sync">Sync sales now</button>
         <button class="primary small" id="bh-sync">Sync hours now</button>
-        <button class="ghost small" id="bh-seturl">Set export URL</button>
+        <button class="ghost small" id="bh-seturl">Set export URLs</button>
         <button class="ghost small" id="bh-setup">One-time API setup</button>
       </div>
       <div class="muted" id="bh-msg" style="margin-top:6px;min-height:18px"></div>
@@ -920,40 +946,58 @@ async function vMore() {
     } catch (e) { toast(e.message); return null; }
   };
   $('bh-sync').onclick = async () => {
-    $('bh-msg').textContent = 'Syncing…';
+    $('bh-msg').textContent = 'Syncing hours…';
     const out = await blvdSync({ action: 'sync_hours' });
     $('bh-msg').textContent = out
       ? `✓ ${out.inserted} shifts synced, ${out.replaced} replaced` +
         (out.unmatched.length ? ` — no staff match for: ${out.unmatched.join(', ')} (add them under Staff, then re-sync)` : '')
       : '';
   };
-  $('bh-seturl').onclick = () => dialog('Boulevard export URL', `
-    <p class="muted">Paste the signed fileUrl of the recurring report export — it always serves the latest CSV.</p>
-    <label class="f">Signed URL<input id="bh-url" placeholder="https://dashboard.boulevard.io/api/2020-01/report_exports/…"></label>`,
+  $('bs-sync').onclick = async () => {
+    $('bh-msg').textContent = 'Syncing sales…';
+    const out = await blvdSync({ action: 'sync_sales' });
+    $('bh-msg').textContent = out
+      ? `✓ sales ${out.window[0]} → ${out.window[1]}: ${out.new_rows} new lines (${out.rows - out.new_rows} already in)`
+      : '';
+  };
+  $('bh-seturl').onclick = () => dialog('Boulevard export URLs', `
+    <p class="muted">Paste the signed fileUrl of each recurring report export — it always serves the latest CSV.
+    Leave one blank to keep what's saved.</p>
+    <label class="f">Sales export URL<input id="bs-url" placeholder="https://dashboard.boulevard.io/api/2020-01/report_exports/…"></label>
+    <label class="f">Hours export URL<input id="bh-url" placeholder="https://dashboard.boulevard.io/api/2020-01/report_exports/…"></label>`,
     [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async () => {
-      const out = await blvdSync({ action: 'set_hours_url', url: $('bh-url').value.trim() });
-      if (out) { toast('Export URL saved — tap "Sync hours now"'); return true; }
-      return false;
+      let ok = true;
+      if ($('bs-url').value.trim()) ok = !!(await blvdSync({ action: 'set_url', kind: 'sales', url: $('bs-url').value.trim() })) && ok;
+      if ($('bh-url').value.trim()) ok = !!(await blvdSync({ action: 'set_url', kind: 'hours', url: $('bh-url').value.trim() })) && ok;
+      if (ok) toast('Saved — tap the sync buttons to test');
+      return ok;
     } }]);
   $('bh-setup').onclick = () => dialog('Boulevard API setup (one time)', `
     <p class="muted">Requires Boulevard <b>Enterprise API access</b> (ask Boulevard support to enable it).
-    First build a time-clock report in Boulevard's dashboard (staff name + clock in/out columns),
-    then copy the report's ID from your browser's URL bar while viewing it.</p>
+    Build each report in Boulevard's dashboard first — sales: the line-item report you already use
+    (Sale ID, Sale Date, Staff, Sale Type, Net Sales, Sales Tax); hours: staff name + clock in/out —
+    then copy each report's ID from the browser URL bar while viewing it. Leave an ID blank to skip it.</p>
     <div class="grid2">
       <label class="f">API key<input id="ba-key" autocomplete="off"></label>
       <label class="f">API secret<input id="ba-sec" autocomplete="off"></label>
       <label class="f">Business ID<input id="ba-biz"></label>
-      <label class="f">Report ID<input id="ba-rep"></label>
-      <label class="f">Report's date column name<input id="ba-attr" value="Date"></label>
+      <label class="f">Sales report ID<input id="ba-rep-sales"></label>
+      <label class="f">Hours report ID<input id="ba-rep-hours"></label>
     </div>
-    <p class="muted">Creates a daily export covering the trailing 14 days and saves its signed URL — after this, it's just "Sync hours now".</p>`,
-    [{ label: 'Cancel' }, { label: 'Create daily export', cls: 'primary', onClick: async () => {
-      const out = await blvdSync({ action: 'create_hours_export',
-        api_key: $('ba-key').value.trim(), secret_key: $('ba-sec').value.trim(),
-        business_id: $('ba-biz').value.trim(), report_id: $('ba-rep').value.trim(),
-        date_attribute: $('ba-attr').value.trim() || 'Date' });
-      if (out) { toast(`Daily export created for "${out.report_name}" — tap "Sync hours now"`); return true; }
-      return false;
+    <p class="muted">Creates daily-refreshing exports and saves their signed URLs — after this the app
+    keeps itself current (auto-sync on open, or the sync buttons).</p>`,
+    [{ label: 'Cancel' }, { label: 'Create daily exports', cls: 'primary', onClick: async () => {
+      const base = { api_key: $('ba-key').value.trim(), secret_key: $('ba-sec').value.trim(),
+        business_id: $('ba-biz').value.trim() };
+      let ok = true, made = [];
+      for (const [kind, id] of [['sales', $('ba-rep-sales').value.trim()], ['hours', $('ba-rep-hours').value.trim()]]) {
+        if (!id) continue;
+        const out = await blvdSync({ action: 'create_export', kind, ...base, report_id: id,
+          date_attribute: kind === 'sales' ? 'Sale Date' : 'Date' });
+        if (out) made.push(`${kind}: "${out.report_name}"`); else ok = false;
+      }
+      if (made.length) toast(`Daily export created — ${made.join(' · ')}`);
+      return ok && made.length > 0;
     } }]);
 
   $('staff-add').onclick = () => editStaff(null);
