@@ -68,6 +68,20 @@
   .tabbar button .ico { font-size: 19px; line-height: 1; }
   .tabbar button.on { color: var(--taupe); font-weight: 600; }
 
+  /* ---------- wide screens: tabs as a left rail ---------- */
+  @media (min-width: 700px) {
+    .tabbar {
+      top: 46px; bottom: 0; right: auto; width: 96px;
+      flex-direction: column; justify-content: flex-start; gap: 4px;
+      border-top: none; border-right: 1px solid var(--line);
+      padding: 16px 0 16px; padding-bottom: 16px;
+    }
+    .tabbar button { flex: 0 0 auto; padding: 13px 4px; font-size: 12px; gap: 4px; }
+    .tabbar button .ico { font-size: 21px; }
+    .tabbar button.on { background: var(--cream); border-right: 2px solid var(--taupe); }
+    main { margin-left: 110px; margin-right: auto; padding-bottom: 28px; }
+  }
+
   /* ---------- components ---------- */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
